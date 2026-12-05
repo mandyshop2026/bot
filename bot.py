@@ -8,7 +8,7 @@ from threading import Thread
 # ================== НАСТРОЙКИ ==================
 TOKEN = "9088363461:AAE_Z82VTGeWAmMAGJEQQH0z3MbT0B97zfY"
 ADMIN_IDS = [8855123578]  # Твой ID
-ADMIN_CONTACT = "@твой_ник"
+ADMIN_CONTACT = "@moderatorshopa"
 # СЮДА ВСТАВЬ ССЫЛКУ ИЗ SUPABASE (вместе с паролем)
 DATABASE_URL = "postgresql://postgres:maxon2709_2012@db.iauvsqospmlwsbqmuqxr.supabase.co:5432/postgres"
 # ===============================================
@@ -229,3 +229,4 @@ if __name__ == "__main__":
     keep_alive()
     print("Бот запущен...")
     bot.infinity_polling()
+    
