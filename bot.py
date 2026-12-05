@@ -1,39 +1,35 @@
 import telebot
 from telebot import types
-import sqlite3
+import psycopg2
 import os
 from flask import Flask
 from threading import Thread
 
 # ================== НАСТРОЙКИ ==================
-TOKEN = "9088363461:AAE_Z82VTGeWAmMAGJEQQH0z3MbT0B97zfY"  # Вставь свой токен
-ADMIN_IDS = [8855123578]  # Вставь свой ID
-ADMIN_CONTACT = "@moderatorshopa"
+TOKEN = "9088363461:AAE_Z82VTGeWAmMAGJEQQH0z3MbT0B97zfY"
+ADMIN_IDS = [8855123578]  # Твой ID
+ADMIN_CONTACT = "@твой_ник"
+# СЮДА ВСТАВЬ ССЫЛКУ ИЗ SUPABASE (вместе с паролем)
+DATABASE_URL = "postgresql://postgres:maxon2709_2012@db.iauvsqospmlwsbqmuqxr.supabase.co:5432/postgres"
 # ===============================================
 
 bot = telebot.TeleBot(TOKEN)
 
 # --- Веб-сервер для Render ---
 app = Flask('')
-
 @app.route('/')
-def home():
-    return "Бот работает 24/7!"
-
-def run():
-    app.run(host='0.0.0.0', port=8080)
-
+def home(): return "Бот работает 24/7!"
+def run(): app.run(host='0.0.0.0', port=8080)
 def keep_alive():
     t = Thread(target=run)
     t.start()
-# ----------------------------
 
-# --- База данных ---
-conn = sqlite3.connect("shop.db", check_same_thread=False)
+# --- База данных (PostgreSQL) ---
+conn = psycopg2.connect(DATABASE_URL, sslmode='require')
 cur = conn.cursor()
 cur.execute("""
 CREATE TABLE IF NOT EXISTS accounts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     country TEXT NOT NULL,
     price INTEGER NOT NULL,
     info TEXT,
@@ -44,17 +40,17 @@ conn.commit()
 
 admin_state = {}
 
-def is_admin(uid):
-    return uid in ADMIN_IDS
+def is_admin(uid): return uid in ADMIN_IDS
 
-def main_menu():
-    kb = types.InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        types.InlineKeyboardButton("📦 Наличие", callback_data="stock"),
-        types.InlineKeyboardButton("💰 Прайс", callback_data="price"),
-        types.InlineKeyboardButton("🛒 Купить аккаунт", callback_data="buy"),
-    )
-    return kb
+# --- ГЛАВНОЕ МЕНЮ (Снизу) ---
+def get_main_keyboard():
+    markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    btn_stock = types.KeyboardButton("📦 Наличие")
+    btn_price = types.KeyboardButton("💰 Прайс")
+    btn_buy = types.KeyboardButton("🛒 Купить аккаунт")
+    markup.row(btn_stock, btn_price)
+    markup.row(btn_buy)
+    return markup
 
 def admin_menu():
     kb = types.InlineKeyboardMarkup(row_width=1)
@@ -67,39 +63,25 @@ def admin_menu():
 
 @bot.message_handler(commands=["start"])
 def start(message):
-    bot.send_message(message.chat.id, "Добро пожаловать! Выбери действие 👇", reply_markup=main_menu())
+    bot.send_message(message.chat.id, "Добро пожаловать в наш магазин! 👋\nВыбери действие на панели ниже 👇", reply_markup=get_main_keyboard())
     if is_admin(message.from_user.id):
-        bot.send_message(message.chat.id, "Ты админ. Панель: /admin")
+        bot.send_message(message.chat.id, "Ты админ. Панель управления: /admin")
 
 @bot.message_handler(commands=["admin"])
 def admin_cmd(message):
     if not is_admin(message.from_user.id): return
     bot.send_message(message.chat.id, "🛠 Админ-панель:", reply_markup=admin_menu())
 
-@bot.message_handler(commands=["sold"])
-def sold_cmd(message):
-    if not is_admin(message.from_user.id): return
-    parts = message.text.split()
-    if len(parts) < 2: return bot.send_message(message.chat.id, "Использование: /sold <id>")
-    try: acc_id = int(parts[1])
-    except ValueError: return bot.send_message(message.chat.id, "ID должен быть числом.")
-    cur.execute("UPDATE accounts SET status='sold' WHERE id=?", (acc_id,))
-    conn.commit()
-    bot.send_message(message.chat.id, f"Отмечено как проданное: #{acc_id}")
-
-@bot.callback_query_handler(func=lambda c: True)
-def callback(call):
-    data = call.data
-    uid = call.from_user.id
-
-    if data == "stock":
+# ================== ОБРАБОТКА НИЖНИХ КНОПОК ==================
+@bot.message_handler(func=lambda message: message.text in ["📦 Наличие", "💰 Прайс", "🛒 Купить аккаунт"] and message.from_user.id not in admin_state)
+def handle_reply_menu(message):
+    if message.text == "📦 Наличие":
         cur.execute("SELECT country, COUNT(*) FROM accounts WHERE status='available' GROUP BY country")
         rows = cur.fetchall()
         text = "Сейчас в наличии ничего нет 😔" if not rows else "📦 В наличии:\n\n" + "\n".join(f"• {c}: {n} шт." for c, n in rows)
-        bot.send_message(call.message.chat.id, text)
-        bot.answer_callback_query(call.id)
+        bot.send_message(message.chat.id, text)
 
-    elif data == "price":
+    elif message.text == "💰 Прайс":
         text = """💰 Прайс:
 
 🇺🇸 США (+1) — 80 ₽ (стабмлок)
@@ -132,24 +114,28 @@ def callback(call):
 🇵🇱 Польша (+48) — 425 ₽
 🇲🇷 Мавритания (+222) — 400 ₽
 🇨🇿 Чехия (+420) — 500 ₽"""
-        bot.send_message(call.message.chat.id, text)
-        bot.answer_callback_query(call.id)
+        bot.send_message(message.chat.id, text)
 
-    elif data == "buy":
+    elif message.text == "🛒 Купить аккаунт":
         cur.execute("SELECT id, country, price FROM accounts WHERE status='available'")
         rows = cur.fetchall()
         if not rows:
-            bot.send_message(call.message.chat.id, "Нет доступных аккаунтов.")
+            bot.send_message(message.chat.id, "Нет доступных аккаунтов.")
         else:
             kb = types.InlineKeyboardMarkup(row_width=1)
             for acc_id, country, price in rows[:30]:
                 kb.add(types.InlineKeyboardButton(f"{country} — {price} ₽ (#{acc_id})", callback_data=f"buy_{acc_id}"))
-            bot.send_message(call.message.chat.id, "Выбери аккаунт:", reply_markup=kb)
-        bot.answer_callback_query(call.id)
+            bot.send_message(message.chat.id, "Выбери аккаунт из списка:", reply_markup=kb)
 
-    elif data.startswith("buy_"):
+# ================== ИНЛАЙН КНОПКИ ==================
+@bot.callback_query_handler(func=lambda c: True)
+def callback(call):
+    data = call.data
+    uid = call.from_user.id
+
+    if data.startswith("buy_"):
         acc_id = int(data.split("_")[1])
-        cur.execute("SELECT country, price FROM accounts WHERE id=? AND status='available'", (acc_id,))
+        cur.execute("SELECT country, price FROM accounts WHERE id=%s AND status='available'", (acc_id,))
         row = cur.fetchone()
         if not row:
             bot.send_message(call.message.chat.id, "Этот аккаунт уже недоступен.")
@@ -178,6 +164,7 @@ def callback(call):
         bot.send_message(call.message.chat.id, "Введи ID аккаунта для удаления:")
         bot.answer_callback_query(call.id)
 
+# ================== АДМИН ВВОД ==================
 @bot.message_handler(func=lambda m: m.from_user.id in admin_state, content_types=["text"])
 def admin_step(message):
     uid = message.from_user.id
@@ -202,22 +189,43 @@ def admin_step(message):
     elif step == "info":
         state["data"]["info"] = message.text.strip()
         d = state["data"]
-        cur.execute("INSERT INTO accounts (country, price, info) VALUES (?, ?, ?)", (d["country"], d["price"], d["info"]))
+        cur.execute("INSERT INTO accounts (country, price, info) VALUES (%s, %s, %s)", (d["country"], d["price"], d["info"]))
         conn.commit()
         del admin_state[uid]
         bot.send_message(uid, f"✅ Добавлено: {d['country']} — {d['price']} ₽")
     elif step == "delete":
         try:
             acc_id = int(message.text.strip())
-            cur.execute("DELETE FROM accounts WHERE id=?", (acc_id,))
+            cur.execute("DELETE FROM accounts WHERE id=%s", (acc_id,))
             conn.commit()
             del admin_state[uid]
             bot.send_message(uid, f"Удалено #{acc_id}")
         except ValueError:
             bot.send_message(uid, "❌ ID должен быть числом.")
 
-# ================== ЗАПУСК ==================
+@bot.message_handler(commands=["sold"])
+def sold_cmd(message):
+    if not is_admin(message.from_user.id): return
+    parts = message.text.split()
+    if len(parts) < 2: return
+    try: acc_id = int(parts[1])
+    except ValueError: return
+    cur.execute("UPDATE accounts SET status='sold' WHERE id=%s", (acc_id,))
+    conn.commit()
+    bot.send_message(message.chat.id, f"Аккаунт #{acc_id} продан.")
+
+@bot.message_handler(commands=["unsold"])
+def unsold_cmd(message):
+    if not is_admin(message.from_user.id): return
+    parts = message.text.split()
+    if len(parts) < 2: return
+    try: acc_id = int(parts[1])
+    except ValueError: return
+    cur.execute("UPDATE accounts SET status='available' WHERE id=%s", (acc_id,))
+    conn.commit()
+    bot.send_message(message.chat.id, f"Аккаунт #{acc_id} возвращен в продажу!")
+
 if __name__ == "__main__":
-    keep_alive() # Запускаем сайт-заглушку
-print("Бот запущен...")
-bot.infinity_polling()
+    keep_alive()
+    print("Бот запущен...")
+    bot.infinity_polling()
